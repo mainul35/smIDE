@@ -77,23 +77,36 @@ public final class AskAgent {
         void answered(String markdown);
 
         void failed(String message);
+
+        /**
+         * The turn is over, however it ended: answered, failed, stopped, or abandoned.
+         *
+         * <p>The one thing a panel can rely on. Everything else here is news about the work;
+         * this is the news that there is no more work, and it is what the waiting is hung on.
+         */
+        default void ended() {
+        }
     }
 
     private final Assistant assistant;
     private final AskTools tools;
     private final AskWeb web;
-    private final Listener listener;
+    private final Finishing listener;
     private final List<ChatProvider.Message> history = new ArrayList<>();
     private final ModelRouter router;
     private volatile Assistant.Turn turn;
     private volatile boolean stopped;
+    /** Stopped by the developer, as against stopped by anything else. */
+    private volatile boolean cancelled;
     private volatile boolean autonomous;
+    /** How much this turn is worth, read once when it starts. */
+    private volatile Effort effort = Effort.NORMAL;
 
     public AskAgent(Assistant assistant, AskTools tools, AskWeb web, Listener listener) {
         this.assistant = assistant;
         this.tools = tools;
         this.web = web;
-        this.listener = listener;
+        this.listener = new Finishing(listener);
         this.router = new ModelRouter(assistant);
     }
 
@@ -157,6 +170,7 @@ public final class AskAgent {
     }
 
     public void stop() {
+        cancelled = true;
         stopped = true;
         Assistant.Turn running = turn;
         if (running != null) {
@@ -164,18 +178,45 @@ public final class AskAgent {
         }
     }
 
-    /** The ceiling somebody asked for, or zero: there is none. */
+    /**
+     * The ceiling somebody asked for, or the one the effort dial implies, or zero: there is none.
+     *
+     * <p>A number written in settings.json is somebody's instruction and outranks the dial, which
+     * is why it is the default rather than the other way round. {@link Effort#NORMAL} asks for
+     * nothing, so with neither of them set this is still what it always was.
+     */
     private int maxSteps() {
-        int set = assistant.ide().settings().getInt("assistant.ask.maxSteps", DEFAULT_MAX_STEPS);
+        int set = assistant.ide().settings().getInt("assistant.ask.maxSteps",
+                effort.steps() > 0 ? effort.steps() : DEFAULT_MAX_STEPS);
         // Zero passes through: clamping it to a minimum is how "no ceiling" became a ceiling of four.
         return set <= 0 ? 0 : Math.max(4, Math.min(1000, set));
     }
 
     /** How long one question may take before the answer is asked for. */
     private int minutes() {
-        int set = assistant.ide().settings().getInt("assistant.ask.minutes", DEFAULT_MINUTES);
+        int set = assistant.ide().settings().getInt("assistant.ask.minutes",
+                effort.minutes() > 0 ? effort.minutes() : DEFAULT_MINUTES);
         return set <= 0 ? 0 : Math.max(1, Math.min(600, set));
     }
+
+    /**
+     * How long the model may say nothing at all before this gives up on the request.
+     *
+     * <p>There has to be one. The provider's own time limit covers getting a reply started and
+     * nothing after it, so a stream that stops half way through - a proxy that drops it, a model
+     * that falls over mid-sentence - leaves a thread reading a socket that will never say
+     * another word, and the panel waiting on a turn that is never coming back. Three minutes of
+     * complete silence is generous for a large model that is still being loaded, and short
+     * enough that nobody sits through an afternoon of it. Zero waits for ever, for whoever wants
+     * that.
+     */
+    private long quietMillis() {
+        int seconds = assistant.ide().settings().getInt("assistant.ask.quietSeconds", QUIET_SECONDS);
+        return seconds <= 0 ? 0 : seconds * 1000L;
+    }
+
+    /** How long a request may be silent before it is treated as dead. */
+    private static final int QUIET_SECONDS = 180;
 
     private int windowChars() {
         return Math.max(20_000, Math.min(2_000_000,
@@ -196,7 +237,29 @@ public final class AskAgent {
      * picture is usually the thing being worked on.
      */
     public void ask(String question, List<String> images) {
+        try {
+            work(question, images);
+        } catch (Throwable e) {
+            /* The setting up, before the loop below has a catch of its own: asking the endpoint
+               what models it has, which is a request over the network and fails like one. Thrown
+               from here it went nowhere - the background thread printed it and died, and the tab
+               was left waiting on a turn that had never started. */
+            if (!cancelled) {
+                listener.failed(describe(e));
+            }
+        } finally {
+            /* However that went, the turn is over and the panel is told so. It is the only
+               promise this class makes to the thing that is counting the seconds, and every
+               path out of the work below - including the ones that return without a word -
+               comes through here. */
+            listener.end(cancelled);
+        }
+    }
+
+    private void work(String question, List<String> images) {
         stopped = false;
+        cancelled = false;
+        effort = Effort.of(assistant.ide().settings());
         done.clear();
         changedSomething = false;
         built = false;
@@ -209,7 +272,7 @@ public final class AskAgent {
            model that reads pictures whatever the settings say. */
         routedModel = null;
         boolean hasPicture = images != null && !images.isEmpty();
-        ModelRouter.Routed routed = router.routeFor(question, hasPicture);
+        ModelRouter.Routed routed = router.routeFor(question, hasPicture, effort);
         if (routed.refused()) {
             /* The turn cannot be done by the model it would go to - a picture in front of
                something that does not read pictures. Nothing is sent and nothing is added to
@@ -397,12 +460,16 @@ public final class AskAgent {
     /** One exchange with the model, blocking until it has finished speaking. */
     private String round() {
         List<ChatProvider.Message> messages = new ArrayList<>();
-        messages.add(new ChatProvider.Message("system", AskPrompts.system(tools, web, autonomous)));
+        messages.add(new ChatProvider.Message("system",
+                AskPrompts.system(tools, web, autonomous, effort)));
         messages.addAll(history);
         CompletableFuture<String> done = new CompletableFuture<>();
         StringBuilder streamed = new StringBuilder();
-        turn = assistant.ask(messages, routedModel,
+        java.util.concurrent.atomic.AtomicLong heard =
+                new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        Assistant.Turn asking = assistant.ask(messages, routedModel,
                 token -> {
+                    heard.set(System.currentTimeMillis());
                     streamed.append(token);
                     // A tool call is not for reading: it is shown as the step it turns into.
                     if (callIn(streamed.toString()) == null) {
@@ -411,12 +478,62 @@ public final class AskAgent {
                 },
                 whole -> done.complete(Replies.cleaned(whole)),
                 error -> done.completeExceptionally(new IllegalStateException(error)));
+        turn = asking;
         try {
-            return done.join();
+            return waitFor(done, heard, asking);
         } catch (java.util.concurrent.CompletionException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             throw new IllegalStateException(cause.getMessage(), cause);
         }
+    }
+
+    /**
+     * The reply, waited for - but not for ever, and not past being told to stop.
+     *
+     * <p>Watched rather than joined. {@code join()} is the whole of the waiting it used to do,
+     * and it has no opinion about a request that has gone silent: the panel counted up past five
+     * minutes, past ten, on a socket nobody was ever going to write to again. This looks up every
+     * second, and when nothing has been heard for longer than it is willing to wait, it gives up
+     * on the request out loud - which {@link #speak} then simply tries again, as it does for
+     * every other way a provider can fail to answer.
+     */
+    private String waitFor(CompletableFuture<String> done,
+                           java.util.concurrent.atomic.AtomicLong heard, Assistant.Turn asking) {
+        long quiet = quietMillis();
+        while (true) {
+            try {
+                return done.get(1, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException waitingStill) {
+                if (stopped) {
+                    asking.cancel();
+                    return "";
+                }
+                if (tooQuiet(heard.get(), System.currentTimeMillis(), quiet)) {
+                    asking.cancel();
+                    throw new IllegalStateException("nothing came back from the model for "
+                            + (quiet / 1000) + " seconds, so I stopped waiting for this one."
+                            + " `assistant.ask.quietSeconds` in settings.json is how long that is;"
+                            + " zero waits for ever.");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                asking.cancel();
+                stopped = true;
+                return "";
+            } catch (java.util.concurrent.ExecutionException e) {
+                Throwable cause = e.getCause() == null ? e : e.getCause();
+                throw new IllegalStateException(cause.getMessage(), cause);
+            }
+        }
+    }
+
+    /**
+     * Whether a request that last said something at {@code heard} has been silent too long.
+     *
+     * @param quiet how long silence may last, in milliseconds; zero means it may last for ever
+     */
+    static boolean tooQuiet(long heard, long now, long quiet) {
+        return quiet > 0 && now - heard > quiet;
     }
 
     /** The JSON of the tool call in a reply, or null when the model is answering rather than asking. */

@@ -81,6 +81,19 @@ final class ModelRouter {
      * @param hasPicture whether this turn carries an image, which rules most models out
      */
     Routed routeFor(String question, boolean hasPicture) {
+        return routeFor(question, hasPicture, Effort.NORMAL);
+    }
+
+    /**
+     * The same, for a turn whose effort has been set.
+     *
+     * <p>The dial says what kind of job this is, which is exactly what the question's own shape
+     * was being read for. When somebody has said "thorough", reading the words again to decide
+     * whether they really meant it would be this second-guessing them; when they have said
+     * "quick", sending the job to the far-away model they were trying to avoid is the same
+     * mistake the other way up. Normal leaves the judgement where it was.
+     */
+    Routed routeFor(String question, boolean hasPicture, Effort effort) {
         String chosen = assistant.config().model();
         if (assistant.config().modelChosen()) {
             // Somebody picked this one. It answers, or it says why it cannot.
@@ -107,7 +120,7 @@ final class ModelRouter {
         }
         List<String> marks = ModelChoice.marks(assistant.ide().settings().get(CLOUD_KEY, ""));
         List<String> candidates = ModelChoice.preferred(able, marks,
-                ModelChoice.looksHard(question));
+                (effort == null ? Effort.NORMAL : effort).hardJob(question));
         if (candidates.size() == 1) {
             return answer(chosen, candidates.get(0), only(hasPicture));
         }

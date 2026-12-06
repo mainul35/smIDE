@@ -38,7 +38,20 @@ final class AskPrompts {
                 + " not permission to rewrite the rest of the project.";
     }
 
-    static String system(AskTools tools, AskWeb web, boolean autonomous) {
+    /**
+     * How much this question is worth, in the prompt's own voice.
+     *
+     * <p>Its own paragraph rather than a word in a list, because it is the one thing in here that
+     * changes between two questions about the same project - and because a model reads "answer
+     * quickly" tucked into a list of twenty rules as one more rule to weigh, not as the shape of
+     * the job. Normal says nothing at all: what the rest of this prompt asks for is Normal.
+     */
+    static String howMuch(Effort effort) {
+        return effort == null || effort.instruction().isBlank() ? ""
+                : "\nHOW MUCH THIS ONE IS WORTH\n" + effort.instruction() + "\n";
+    }
+
+    static String system(AskTools tools, AskWeb web, boolean autonomous, Effort effort) {
         return """
                 You are the assistant inside smIDE, a desktop IDE, answering questions about the
                 project the developer is working in. You can look at that project, build it, read
@@ -132,7 +145,7 @@ final class AskPrompts {
                 - %s
                 - Be brief. Code in fenced blocks with the language on them. No preamble, no
                   summary of what you are about to say, no offer to help further.
-
+                %s
                 THE PROJECT
                 %s
                 Building it runs: %s
@@ -144,6 +157,7 @@ final class AskPrompts {
                                         + " project - a library's behaviour, a version, an error nobody"
                                         + " here wrote - and say where it came from."
                                 : web.whyNotSearching(),
+                        howMuch(effort),
                         tools.projectInfo(),
                         tools.buildDescription(),
                         tools.testDescription());

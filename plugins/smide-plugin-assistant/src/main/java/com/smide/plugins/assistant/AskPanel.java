@@ -54,6 +54,8 @@ final class AskPanel extends BorderPane {
     private final Button clear = new Button("New question");
     private final Button copy = new Button("Copy");
     private final CheckBox letItFix = new CheckBox("Let it change files for this task");
+    /** How much work the next question is worth. */
+    private final javafx.scene.control.ComboBox<Effort> effort = new javafx.scene.control.ComboBox<>();
     private final Label status = new Label();
     private final Waiting waiting = new Waiting(status);
     private final Label where = new Label();
@@ -143,10 +145,10 @@ final class AskPanel extends BorderPane {
         attachedRow.setVisible(false);
         attachedRow.setManaged(false);
         javafx.scene.layout.FlowPane buttons = new javafx.scene.layout.FlowPane(6, 6,
-                send, stop, clear, copy, attach, letItFix);
+                send, stop, clear, copy, attach, effortBox(), letItFix);
         buttons.setAlignment(Pos.CENTER_LEFT);
         buttons.setRowValignment(javafx.geometry.VPos.CENTER);
-        keepReadable(send, stop, clear, copy, attach);
+        keepReadable(send, stop, clear, copy, attach, effort);
         letItFix.setWrapText(true);
 
         status.getStyleClass().add("muted-small");
@@ -163,6 +165,43 @@ final class AskPanel extends BorderPane {
             }
         });
         followTheWorkspace();
+    }
+
+    /**
+     * The effort dial, and the word in front of it.
+     *
+     * <p>In the row with the buttons rather than two levels into Settings, because it is a
+     * decision about the question being typed, not about the IDE: "look this up for me" and
+     * "work out why this fails" are asked a minute apart and want different amounts of work.
+     * Reported as missing outright - there was no way to change it at all - and a dial nobody
+     * can reach from the question box would have been barely more of one.
+     *
+     * <p>Kept in settings, so it is where it was left tomorrow morning. It applies to the next
+     * question: changing it in the middle of a turn does not reach back into one already running.
+     */
+    private javafx.scene.Node effortBox() {
+        effort.getItems().setAll(Effort.values());
+        effort.setValue(Effort.of(ide.settings()));
+        effort.getStyleClass().add("assistant-effort");
+        effort.setTooltip(com.smide.api.ui.Tooltips.of(
+                "How much work the next question is worth.\n\n"
+                        + "Quick - answer from what is already there: a few steps, no building,"
+                        + " no tests, and the near model when the IDE is choosing.\n"
+                        + "Normal - as many steps as the job takes.\n"
+                        + "Thorough - no ceiling, build and test every change, read around it,"
+                        + " and say what was verified; the model kept for hard jobs answers.\n\n"
+                        + "It applies to the next question, and it is remembered."));
+        effort.valueProperty().addListener((value, was, now) -> {
+            if (now != null) {
+                ide.settings().set(Effort.KEY, now.stored());
+                status("Effort: " + now.label() + ". It applies to the next question.");
+            }
+        });
+        Label name = new Label("Effort");
+        name.getStyleClass().add("muted-small");
+        HBox row = new HBox(4, name, effort);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
     }
 
     /**
@@ -744,6 +783,24 @@ final class AskPanel extends BorderPane {
                 conversation.streaming = "";
                 conversation.said.append("\n**That did not work.** ").append(message).append('\n');
                 done();
+            });
+        }
+
+        /**
+         * The agent has finished, whatever it finished with.
+         *
+         * <p>What stops the spinner. An answer and a failure both go through {@link #done} on
+         * their own, and this catches the turn that ended without either - which is the one the
+         * panel used to wait on for ever, counting seconds beside work that was over. Nothing to
+         * do when the developer pressed Stop: they stopped it, the panel said so, and saying it
+         * again over the top would take their own words off the screen.
+         */
+        @Override
+        public void ended() {
+            ide.window().runLater(() -> {
+                if (conversation.busy) {
+                    done();
+                }
             });
         }
 

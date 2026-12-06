@@ -146,4 +146,30 @@ class AskAgentTest {
         assertFalse(AskPanel.meansFixIt("What would fix this?"));
         assertFalse(AskPanel.meansFixIt("Where is the retry handled?"));
     }
+
+    /**
+     * A request that has gone silent is given up on - eventually, and never while it is talking.
+     *
+     * <p>The provider's own time limit covers getting a reply started, not finishing one, so a
+     * stream that stopped half way through was waited on for ever and the panel counted seconds
+     * beside it. This is the line between "slow" and "dead", and the thing it must not do is
+     * call a model that is thinking hard dead.
+     */
+    @Test
+    void aModelThatHasSaidNothingForLongEnoughIsNotComingBack() {
+        long minutes = 180_000L;
+
+        assertFalse(AskAgent.tooQuiet(1_000_000L, 1_000_000L + minutes, minutes),
+                "at the limit it is still waiting");
+        assertFalse(AskAgent.tooQuiet(1_000_000L, 1_000_000L + 179_000L, minutes));
+        assertTrue(AskAgent.tooQuiet(1_000_000L, 1_000_000L + minutes + 1, minutes));
+        // A token resets it: a model speaking slowly is a model speaking.
+        assertFalse(AskAgent.tooQuiet(1_000_000L + minutes, 1_000_000L + minutes + 1, minutes));
+    }
+
+    @Test
+    void andNobodyIsMadeToWaitWhoAskedNotToBe() {
+        // Zero in settings: wait for ever, which is what it did before and is somebody's to choose.
+        assertFalse(AskAgent.tooQuiet(0L, Long.MAX_VALUE, 0L));
+    }
 }
