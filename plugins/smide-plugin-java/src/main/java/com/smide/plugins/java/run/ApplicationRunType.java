@@ -184,8 +184,13 @@ public final class ApplicationRunType implements RunConfigurationType {
         }));
     }
 
-    /** The nearest folder above a source with a build file, or the workspace root. */
-    private static Path moduleOf(Path root, Path file) {
+    /**
+     * The nearest folder above a source with a build file, or the workspace root.
+     *
+     * <p>Shared with {@link JUnitRunType}, which has to answer the same question about the
+     * same files for the test icons.
+     */
+    static Path moduleOf(Path root, Path file) {
         for (Path dir = file.getParent(); dir != null && dir.startsWith(root); dir = dir.getParent()) {
             if (Files.isRegularFile(dir.resolve("pom.xml")) || Files.isRegularFile(dir.resolve("build.gradle"))
                     || Files.isRegularFile(dir.resolve("build.gradle.kts"))) {

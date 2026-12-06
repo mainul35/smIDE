@@ -15,6 +15,7 @@ import javafx.scene.Node;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.VBox;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -74,6 +75,101 @@ public final class JUnitRunType implements RunConfigurationType {
             out.add(c);
         }
         return out;
+    }
+
+    /** A test annotation at the start of a line: JUnit 5's, and JUnit 4's plain {@code @Test}. */
+    private static final java.util.regex.Pattern TEST_ANNOTATION = java.util.regex.Pattern.compile(
+            "^[ \\t]*@(?:[\\w.]*\\.)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\\b",
+            java.util.regex.Pattern.MULTILINE);
+
+    /** A name with a bracket after it that is not an annotation's: the method being declared. */
+    private static final java.util.regex.Pattern CALLABLE =
+            java.util.regex.Pattern.compile("(?<![@\\w.])(\\w+)\\s*\\(");
+
+    private static final java.util.regex.Pattern CLASS_DECLARATION =
+            java.util.regex.Pattern.compile("^[ \\t]*(?:[\\w@]+\\s+)*(?:class|record)\\s+(\\w+)",
+                    java.util.regex.Pattern.MULTILINE);
+
+    private static final java.util.regex.Pattern PACKAGE =
+            java.util.regex.Pattern.compile("^[ \\t]*package\\s+([\\w.]+)\\s*;",
+                    java.util.regex.Pattern.MULTILINE);
+
+    /** Words that can stand before a bracket without being a method being declared. */
+    private static final java.util.List<String> NOT_A_METHOD = List.of(
+            "if", "for", "while", "switch", "catch", "return", "new", "synchronized", "do", "assert");
+
+    /**
+     * An icon beside the class and beside every test in it.
+     *
+     * <p>Reported as missing, and it was: a test file is the one kind of file where
+     * running a single thing from the gutter matters most, and the only way to run one
+     * test was to write a configuration by hand. The class icon runs the detected
+     * configuration of that name when the import has seen the class, so a class path
+     * worked out by the import still applies; a method icon runs that method alone.
+     */
+    @Override
+    public List<com.smide.api.execution.RunMarker> markers(Workspace workspace, Path file, String text) {
+        if (!file.getFileName().toString().endsWith(".java") || !file.startsWith(workspace.root())) {
+            return List.of();
+        }
+        java.util.regex.Matcher annotation = TEST_ANNOTATION.matcher(text);
+        java.util.LinkedHashMap<String, Integer> methods = new java.util.LinkedHashMap<>();
+        while (annotation.find()) {
+            String name = methodAfter(text, annotation.end());
+            if (name != null) {
+                methods.putIfAbsent(name, com.smide.api.execution.RunMarker.lineOf(text,
+                        text.indexOf(name + "(", annotation.end())));
+            }
+        }
+        if (methods.isEmpty()) {
+            return List.of();
+        }
+        String simple = file.getFileName().toString().replaceFirst("\\.java$", "");
+        java.util.regex.Matcher pkg = PACKAGE.matcher(text);
+        String fqn = pkg.find() ? pkg.group(1) + "." + simple : simple;
+        String module = Forms.relative(workspace.root(),
+                ApplicationRunType.moduleOf(workspace.root(), file));
+
+        List<com.smide.api.execution.RunMarker> out = new ArrayList<>();
+        java.util.regex.Matcher declaration = CLASS_DECLARATION.matcher(text);
+        while (declaration.find()) {
+            if (declaration.group(1).equals(simple)) {
+                out.add(new com.smide.api.execution.RunMarker(
+                        com.smide.api.execution.RunMarker.lineOf(text, declaration.start(1)),
+                        simple, () -> config(workspace, simple, fqn, "", module)));
+                break;
+            }
+        }
+        methods.forEach((name, line) -> out.add(new com.smide.api.execution.RunMarker(
+                line, simple + "." + name + "()",
+                () -> config(workspace, simple + "." + name + "()", fqn, name, module))));
+        return out;
+    }
+
+    /** The name of the method an annotation is on, or null when the file stops first. */
+    private static String methodAfter(String text, int from) {
+        java.util.regex.Matcher m = CALLABLE.matcher(text);
+        m.region(from, text.length());
+        while (m.find()) {
+            String name = m.group(1);
+            if (!NOT_A_METHOD.contains(name)) {
+                return name;
+            }
+        }
+        return null;
+    }
+
+    private Config config(Workspace workspace, String name, String testClass, String method,
+                          String module) {
+        Config c = new Config(workspace);
+        c.setName(name);
+        c.set("testClass", testClass);
+        if (!method.isEmpty()) {
+            c.set("method", method);
+        }
+        c.set("module", module);
+        c.temporary();
+        return c;
     }
 
     @Override
