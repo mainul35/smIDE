@@ -145,10 +145,20 @@ public final class ConsoleView extends BorderPane {
         });
     }
 
-    /** A line the reader typed and sent to the program. Any thread. */
+    /**
+     * A line the reader typed and sent to the program. Any thread.
+     *
+     * <p>On a line of its own, always. A program that asks a question prints it without a
+     * newline and waits - "Enter your name: " - so the echo would otherwise land in the
+     * same paragraph as the question, and the band that says "this came from you" would
+     * reach back over a sentence that came from the program.
+     */
     public void appendTyped(String line) {
         Platform.runLater(() -> {
             flushNow();
+            if (area.getLength() > 0 && !"\n".equals(area.getText(area.getLength() - 1, area.getLength()))) {
+                area.appendText("\n");
+            }
             appendStyled(line + "\n", List.of("console-typed"), "console-typed-line");
         });
     }
