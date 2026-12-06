@@ -153,8 +153,11 @@ class ShellTest {
     void theAnswerIsRememberedRatherThanAskedForAgain() {
         // One process per IDE, not one per command. A profile can take seconds.
         Shell.forget();
-        Map<String, String> once = Shell.environment("");
-        assertSame(once, Shell.environment(""), "the shell was started a second time");
+        // By identity, as a number: assertSame on the maps themselves prints both of them
+        // when it fails, and an environment in a log is every variable the developer has.
+        int once = System.identityHashCode(Shell.environment(""));
+        assertEquals(once, System.identityHashCode(Shell.environment("")),
+                "the shell was started a second time");
         Shell.forget();
     }
 

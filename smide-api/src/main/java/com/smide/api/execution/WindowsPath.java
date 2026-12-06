@@ -52,6 +52,18 @@ public final class WindowsPath {
     private static final boolean WINDOWS =
             System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
 
+    /** How long the registry's answer is taken to still be true. */
+    private static final long FRESH_NANOS = TimeUnit.SECONDS.toNanos(5);
+
+    /** What the registry last said, and when. */
+    private record Remembered(String path, long at) {
+    }
+
+    private static volatile Remembered REMEMBERED;
+
+    /** The clock, so a test can move time rather than wait for it. */
+    static volatile java.util.function.LongSupplier now = System::nanoTime;
+
     private WindowsPath() {
     }
 
@@ -68,14 +80,31 @@ public final class WindowsPath {
         return merge(inherited, stored(environment));
     }
 
-    /** The PATH as the registry holds it, expanded, or empty when it cannot be read. */
-    static String stored(Map<String, String> environment) {
+    /**
+     * The PATH as the registry holds it, expanded, or empty when it cannot be read.
+     *
+     * <p>Remembered for a few seconds. Two registry reads cost about sixty milliseconds
+     * on the machine this was written on, which is nothing once and too much to pay for
+     * every command when the assistant checks half a dozen in a row - and a PATH that
+     * changed while the IDE was open is still noticed within those few seconds, which is
+     * the whole point of reading it at all.
+     */
+    public static String stored(Map<String, String> environment) {
+        Remembered last = REMEMBERED;
+        if (last != null && now.getAsLong() - last.at() < FRESH_NANOS) {
+            return last.path();
+        }
         String machine = expand(read(MACHINE_KEY), environment);
         String user = expand(read(USER_KEY), environment);
-        if (machine.isEmpty()) {
-            return user;
-        }
-        return user.isEmpty() ? machine : machine + ";" + user;
+        String path = machine.isEmpty() ? user
+                : user.isEmpty() ? machine : machine + ";" + user;
+        REMEMBERED = new Remembered(path, now.getAsLong());
+        return path;
+    }
+
+    /** Forgets what the registry said, so the next question asks it again. */
+    public static void forget() {
+        REMEMBERED = null;
     }
 
     /**

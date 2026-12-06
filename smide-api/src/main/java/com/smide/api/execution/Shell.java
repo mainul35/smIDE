@@ -65,8 +65,43 @@ public final class Shell {
     private static final boolean MAC =
             System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
 
-    /** What each shell answered, keyed by the shell that was asked. One question per shell. */
-    private static final Map<String, Map<String, String>> ANSWERED = new ConcurrentHashMap<>();
+    /**
+     * How long a shell's answer is taken to still be true.
+     *
+     * <p>Long, because a profile is read at login and does not change under anybody, and
+     * because asking costs a process and a second of waiting. Not for ever, because the
+     * developer who edits a profile, or installs something that edits one for them,
+     * should not have to restart the IDE to be believed.
+     */
+    private static final long FRESH_NANOS = TimeUnit.MINUTES.toNanos(10);
+
+    /**
+     * And how long a shell that could not be asked is left alone.
+     *
+     * <p>Longer, because the expensive failure is the one that hangs: a profile that
+     * stops to ask a question costs the full {@link #SECONDS} before it is given up on,
+     * and paying that every ten minutes to learn the same thing is worse than waiting.
+     */
+    private static final long SULK_NANOS = TimeUnit.MINUTES.toNanos(30);
+
+    /** What a shell answered, and when it was asked. */
+    private record Answer(Map<String, String> environment, boolean fallback, long at) {
+    }
+
+    /** What each shell answered, keyed by the shell that was asked. */
+    private static final Map<String, Answer> ANSWERED = new ConcurrentHashMap<>();
+
+    /**
+     * The answer with the stored PATH already folded in, kept so that a caller which
+     * changes nothing is handed back the very same map rather than a fresh copy of it.
+     */
+    private record Enlarged(Map<String, String> from, String stored, Map<String, String> result) {
+    }
+
+    private static final Map<String, Enlarged> ENLARGED = new ConcurrentHashMap<>();
+
+    /** The clock, so a test can move time rather than wait for it. */
+    static volatile java.util.function.LongSupplier now = System::nanoTime;
 
     private Shell() {
     }
@@ -165,13 +200,24 @@ public final class Shell {
      */
     public static Map<String, String> environment(String configured) {
         String key = String.join(" ", interactive(configured));
-        // The fallback is remembered too: a shell that could not be started will not start on the
-        // next command either, and paying twenty seconds to find that out again, per command, is
-        // worse than the problem being solved here.
-        return ANSWERED.computeIfAbsent(key, ignored -> {
-            Map<String, String> answer = ask(configured);
-            return withStoredPath(answer.isEmpty() ? Map.copyOf(System.getenv()) : answer);
-        });
+        // The fallback is remembered too, and for longer: a shell that could not be started will
+        // not start on the next command either, and paying twenty seconds to find that out again,
+        // per command, is worse than the problem being solved here.
+        Answer answer = ANSWERED.compute(key, (ignored, old) -> fresh(old) ? old : askNow(configured));
+        return withStoredPath(key, answer.environment());
+    }
+
+    private static boolean fresh(Answer answer) {
+        if (answer == null) {
+            return false;
+        }
+        return now.getAsLong() - answer.at() < (answer.fallback() ? SULK_NANOS : FRESH_NANOS);
+    }
+
+    private static Answer askNow(String configured) {
+        Map<String, String> answer = ask(configured);
+        boolean fallback = answer.isEmpty();
+        return new Answer(fallback ? Map.copyOf(System.getenv()) : answer, fallback, now.getAsLong());
     }
 
     /**
@@ -186,21 +232,32 @@ public final class Shell {
      * was not installed: it had been added to the PATH after the IDE was started, and
      * short of restarting the IDE there was nothing it could ask that would have known.
      */
-    private static Map<String, String> withStoredPath(Map<String, String> environment) {
+    private static Map<String, String> withStoredPath(String key, Map<String, String> environment) {
         if (!WINDOWS) {
             return environment;
         }
-        String was = Executables.pathIn(environment);
-        String now = WindowsPath.enlarged(was, environment);
-        if (now.equals(was)) {
-            return environment;
+        String stored = WindowsPath.stored(environment);
+        Enlarged last = ENLARGED.get(key);
+        // Nothing asked again, nothing stored differently: the same answer as last time,
+        // and the same map, so that asking twice in a row costs nothing at all.
+        if (last != null && last.from() == environment && last.stored().equals(stored)) {
+            return last.result();
         }
-        Map<String, String> out = new LinkedHashMap<>(environment);
-        // Whatever this environment spells PATH, keep spelling it that way.
-        String name = out.keySet().stream().filter(k -> k.equalsIgnoreCase("PATH")).findFirst()
-                .orElse("PATH");
-        out.put(name, now);
-        return Map.copyOf(out);
+        String was = Executables.pathIn(environment);
+        String enlarged = WindowsPath.merge(was, stored);
+        Map<String, String> result;
+        if (enlarged.equals(was)) {
+            result = environment;
+        } else {
+            Map<String, String> out = new LinkedHashMap<>(environment);
+            // Whatever this environment spells PATH, keep spelling it that way.
+            String name = out.keySet().stream().filter(k -> k.equalsIgnoreCase("PATH")).findFirst()
+                    .orElse("PATH");
+            out.put(name, enlarged);
+            result = Map.copyOf(out);
+        }
+        ENLARGED.put(key, new Enlarged(environment, stored, result));
+        return result;
     }
 
     /** Just the PATH out of it, which is what almost every caller is really after. */
@@ -211,6 +268,8 @@ public final class Shell {
     /** Forgets what the shell said, so the next question asks it again. */
     public static void forget() {
         ANSWERED.clear();
+        ENLARGED.clear();
+        WindowsPath.forget();
     }
 
     /** Starts the shell, has it print its environment, and reads what came back. */
