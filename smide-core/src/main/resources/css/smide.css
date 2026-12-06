@@ -26,6 +26,9 @@
     -smide-warning: #B7791F;
     -smide-success: #2F855A;
     -smide-search-hit: #FFC24B;
+    /* The band behind the IDE's own lines in the Run window, and behind a typed one. */
+    -smide-console-chrome: #e7edf4;
+    -smide-console-fault: #fbe9e7;
     /* Version control, as IntelliJ colours it: blue changed, green new, grey ignored. */
     -smide-vcs-modified: #2B6CB0;
     -smide-vcs-added: #2F855A;
@@ -85,6 +88,8 @@
     -smide-warning: #D6A24A;
     -smide-success: #5FBF8A;
     -smide-search-hit: #C98A28;
+    -smide-console-chrome: #1a2432;
+    -smide-console-fault: #33201e;
     -smide-vcs-modified: #6DA9E4;
     -smide-vcs-added: #6FCF97;
     -smide-vcs-removed: #7a8794;
@@ -1287,10 +1292,15 @@
    came from the reader, and it is the only thing here that did. */
 .console-area .console-output { -fx-fill: -smide-text; }
 .console-area .console-system { -fx-fill: -smide-text-muted; -fx-font-style: italic; }
-.console-area .console-typed {
-    -fx-fill: -smide-accent;
-    -rtfx-background-color: -smide-accent-soft;
-}
+.console-area .console-typed { -fx-fill: -smide-accent; }
+
+/* And the line each of them is written on, which is where the difference is really made.
+   A colour on the letters is a shade of grey against a shade of black and has to be
+   looked for; a band across the whole width is seen without looking. The IDE's lines and
+   the reader's sit on one, so the program's output is what is left on plain paper. */
+.console-area .console-system-line { -fx-background-color: -smide-console-chrome; }
+.console-area .console-typed-line { -fx-background-color: -smide-accent-soft; }
+.console-area .console-error-line { -fx-background-color: -smide-console-fault; }
 .console-area .console-error { -fx-fill: -smide-danger; }
 .console-area .console-link { -fx-fill: -smide-accent; -fx-underline: true; }
 

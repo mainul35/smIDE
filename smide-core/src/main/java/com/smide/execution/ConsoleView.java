@@ -141,7 +141,7 @@ public final class ConsoleView extends BorderPane {
     public void appendSystem(String line) {
         Platform.runLater(() -> {
             flushNow();
-            appendStyled(line + "\n", List.of("console-system"));
+            appendStyled(line + "\n", List.of("console-system"), "console-system-line");
         });
     }
 
@@ -149,14 +149,14 @@ public final class ConsoleView extends BorderPane {
     public void appendTyped(String line) {
         Platform.runLater(() -> {
             flushNow();
-            appendStyled(line + "\n", List.of("console-typed"));
+            appendStyled(line + "\n", List.of("console-typed"), "console-typed-line");
         });
     }
 
     public void appendError(String line) {
         Platform.runLater(() -> {
             flushNow();
-            appendStyled(line + "\n", List.of("console-error"));
+            appendStyled(line + "\n", List.of("console-error"), "console-error-line");
         });
     }
 
@@ -194,10 +194,27 @@ public final class ConsoleView extends BorderPane {
     }
 
     private void appendStyled(String text, List<String> classes) {
+        appendStyled(text, classes, null);
+    }
+
+    /**
+     * Appends text, and optionally gives the lines it lands on a style of their own.
+     *
+     * <p>The line's style, not the letters': a line style is on the paragraph, so it
+     * paints the whole width of the window rather than stopping where the words stop.
+     * That is what makes the IDE's own lines read as a band of chrome at a glance, and
+     * the program's output read as the thing written on the paper between them -
+     * reported as "the black output among the grey is still hard to pick out", which it
+     * was, because a shade of grey is not much to go on when the lines are long.
+     */
+    private void appendStyled(String text, List<String> classes, String lineClass) {
         int start = area.getLength();
         area.appendText(text);
         if (!classes.isEmpty()) {
             area.setStyle(start, start + text.length(), classes);
+        }
+        if (lineClass != null) {
+            styleLines(start, text, lineClass);
         }
         markLinks(start, text);
         if (area.getLength() > MAX_CHARS) {
@@ -207,6 +224,38 @@ public final class ConsoleView extends BorderPane {
             area.moveTo(area.getLength());
             area.requestFollowCaret();
         }
+    }
+
+    /**
+     * Marks every paragraph the new text actually wrote something on.
+     *
+     * <p>Only those: a line that begins with a blank line - "\nProcess finished" - would
+     * otherwise band the empty paragraph above it as well, and a band with nothing on it
+     * is a stripe across the window for no reason.
+     */
+    private void styleLines(int base, String text, String lineClass) {
+        int first = 0;
+        while (first < text.length() && (text.charAt(first) == '\n' || text.charAt(first) == '\r')) {
+            first++;
+        }
+        int last = text.length() - 1;
+        while (last > first && (text.charAt(last) == '\n' || text.charAt(last) == '\r')) {
+            last--;
+        }
+        if (first > last) {
+            return;
+        }
+        int from = paragraphAt(base + first);
+        int to = paragraphAt(base + last);
+        for (int paragraph = from; paragraph <= to && paragraph < area.getParagraphs().size();
+                paragraph++) {
+            area.setParagraphStyle(paragraph, List.of(lineClass));
+        }
+    }
+
+    private int paragraphAt(int offset) {
+        return area.offsetToPosition(Math.min(offset, Math.max(0, area.getLength() - 1)),
+                TwoDimensional.Bias.Forward).getMajor();
     }
 
     private void markLinks(int base, String text) {
