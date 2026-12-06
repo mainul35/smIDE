@@ -53,13 +53,22 @@ public final class ProcessConsole implements ConsoleHandle {
            is saying this is the environment to run in, and looking the name up anywhere else
            would resolve it against a PATH the process is not going to have - finding nothing
            where the shell finds Maven, or worse, finding a different Maven. */
-        ProcessBuilder pb = new ProcessBuilder(
-                Executables.runnable(spec.command(), Executables.pathIn(spec.environment())))
+        /* And on Windows, with whatever has been added to the PATH since the IDE started.
+           A process is handed its environment once and never told again, so a Maven put on
+           the PATH this afternoon is invisible to an IDE opened this morning - the reason
+           the assistant could say "mvn is not installed" while mvn -v answered in the
+           terminal below it. The stored PATH is read and added; see WindowsPath. */
+        String path = com.smide.api.execution.WindowsPath.enlarged(
+                Executables.pathIn(spec.environment()), spec.environment());
+        ProcessBuilder pb = new ProcessBuilder(Executables.runnable(spec.command(), path))
                 .redirectErrorStream(true);
         if (spec.workingDir() != null) {
             pb.directory(spec.workingDir().toFile());
         }
         pb.environment().putAll(spec.environment());
+        // What it was looked up on is what it runs with, or a script that starts will then
+        // fail to find the next thing it needs.
+        pb.environment().put("PATH", path);
         try {
             process = pb.start();
         } catch (IOException e) {

@@ -170,8 +170,37 @@ public final class Shell {
         // worse than the problem being solved here.
         return ANSWERED.computeIfAbsent(key, ignored -> {
             Map<String, String> answer = ask(configured);
-            return answer.isEmpty() ? Map.copyOf(System.getenv()) : answer;
+            return withStoredPath(answer.isEmpty() ? Map.copyOf(System.getenv()) : answer);
         });
+    }
+
+    /**
+     * And, on Windows, what the registry says as well.
+     *
+     * <p>Asking the shell is the whole answer on Unix, where a profile is what extends the
+     * PATH. On Windows the PATH is in the registry, a process is handed a copy of it when
+     * it starts and is never told again, and a shell started from that process inherits
+     * the same copy - so on a machine with no PowerShell profile, which is most of them,
+     * the shell answers with exactly what the IDE already had. That is how Maven could
+     * answer {@code mvn -v} in the terminal while the assistant two inches above said it
+     * was not installed: it had been added to the PATH after the IDE was started, and
+     * short of restarting the IDE there was nothing it could ask that would have known.
+     */
+    private static Map<String, String> withStoredPath(Map<String, String> environment) {
+        if (!WINDOWS) {
+            return environment;
+        }
+        String was = Executables.pathIn(environment);
+        String now = WindowsPath.enlarged(was, environment);
+        if (now.equals(was)) {
+            return environment;
+        }
+        Map<String, String> out = new LinkedHashMap<>(environment);
+        // Whatever this environment spells PATH, keep spelling it that way.
+        String name = out.keySet().stream().filter(k -> k.equalsIgnoreCase("PATH")).findFirst()
+                .orElse("PATH");
+        out.put(name, now);
+        return Map.copyOf(out);
     }
 
     /** Just the PATH out of it, which is what almost every caller is really after. */
