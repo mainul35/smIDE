@@ -65,7 +65,7 @@ public final class ConsoleView extends BorderPane {
         input.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ENTER && onInput != null) {
                 onInput.accept(input.getText() + System.lineSeparator());
-                appendSystem("> " + input.getText());
+                appendTyped("> " + input.getText());
                 input.clear();
                 e.consume();
             }
@@ -112,7 +112,15 @@ public final class ConsoleView extends BorderPane {
         input.setDisable(!enabled);
     }
 
-    /** Any thread. */
+    /**
+     * What the program said. Any thread.
+     *
+     * <p>Marked as the program's own words rather than left unstyled, because three
+     * different things are written into this one window - what the IDE says about running
+     * the program, what the program says, and what the reader typed at it - and telling
+     * them apart by reading them is work the colours should be doing. A run the program
+     * coloured itself with an escape code keeps that colour: it asked for it.
+     */
     public void append(String chunk) {
         List<AnsiParser.Run> runs;
         synchronized (ansi) {
@@ -121,17 +129,27 @@ public final class ConsoleView extends BorderPane {
         synchronized (lock) {
             for (AnsiParser.Run run : runs) {
                 buffer.append(run.text());
-                bufferStyles.add(List.of(run.text().length() + "", String.join(" ", run.styles())));
+                String styles = run.styles().isEmpty()
+                        ? "console-output" : String.join(" ", run.styles());
+                bufferStyles.add(List.of(run.text().length() + "", styles));
             }
         }
         scheduleFlush();
     }
 
-    /** A line from the IDE itself, in muted italics. Any thread. */
+    /** A line from the IDE itself - the command, where it ran, how it ended. Any thread. */
     public void appendSystem(String line) {
         Platform.runLater(() -> {
             flushNow();
             appendStyled(line + "\n", List.of("console-system"));
+        });
+    }
+
+    /** A line the reader typed and sent to the program. Any thread. */
+    public void appendTyped(String line) {
+        Platform.runLater(() -> {
+            flushNow();
+            appendStyled(line + "\n", List.of("console-typed"));
         });
     }
 

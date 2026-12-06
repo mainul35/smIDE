@@ -1276,7 +1276,21 @@
 .console-area .ansi-cyan { -fx-fill: #0b6e7f; }
 .console-area .ansi-white { -fx-fill: -smide-text-muted; }
 .console-area .ansi-bold { -fx-font-weight: bold; }
+/* Three voices share this window and used to look like two: what the IDE says about
+   running the program, what the program says, and what the reader typed at it - that
+   last one wearing the IDE's own style, so a line somebody typed read as something the
+   IDE had announced. Now each has a look of its own.
+
+   The program's own words are the plain ones, because they are what the window is for.
+   The IDE's are muted, italic, and sit on a faint band, which is what separates them at
+   a glance rather than on a second reading. What was typed is in the accent colour: it
+   came from the reader, and it is the only thing here that did. */
+.console-area .console-output { -fx-fill: -smide-text; }
 .console-area .console-system { -fx-fill: -smide-text-muted; -fx-font-style: italic; }
+.console-area .console-typed {
+    -fx-fill: -smide-accent;
+    -rtfx-background-color: -smide-accent-soft;
+}
 .console-area .console-error { -fx-fill: -smide-danger; }
 .console-area .console-link { -fx-fill: -smide-accent; -fx-underline: true; }
 
