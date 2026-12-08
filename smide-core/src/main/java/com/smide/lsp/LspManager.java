@@ -52,12 +52,126 @@ public final class LspManager {
         sessionListeners.add(listener);
     }
 
+    /** Told whenever what there is to say about a server changes, session or no session. */
+    private final List<Runnable> changeListeners = new ArrayList<>();
+
+    /**
+     * For anything showing the state of a server rather than of a session.
+     *
+     * <p>The status bar listened for sessions, which is fine until the interesting case is a
+     * server that never got as far as having one: it drew itself once, before the file was
+     * bound, and then nothing ever asked it again. So it went on saying what it had said when
+     * it knew nothing.
+     */
+    public void addChangeListener(Runnable listener) {
+        changeListeners.add(listener);
+    }
+
+    private void changed() {
+        for (Runnable listener : List.copyOf(changeListeners)) {
+            try {
+                listener.run();
+            } catch (RuntimeException e) {
+                System.err.println("smIDE: a language server listener failed: " + e);
+            }
+        }
+    }
+
     public Optional<EditorLspBinding> bindingOf(Editor editor) {
         return Optional.ofNullable(bindings.get(editor));
     }
 
     public Optional<LspSession> sessionFor(Editor editor) {
         return bindingOf(editor).map(EditorLspBinding::session);
+    }
+
+    /** Why a server that is installed cannot be started, remembered so it is asked once. */
+    private final Map<String, String> blocked = new HashMap<>();
+
+    private Optional<String> cannotRun(LanguageServerLauncher launcher) {
+        Optional<String> why;
+        try {
+            why = launcher.cannotRun(ide);
+        } catch (RuntimeException e) {
+            why = Optional.empty();
+        }
+        if (why.isPresent()) {
+            blocked.put(launcher.serverId(), why.get());
+        } else {
+            blocked.remove(launcher.serverId());
+        }
+        return why;
+    }
+
+    private void reportBlocked(LanguageServerLauncher launcher, LanguageSupport language, String why) {
+        if (!offered.add("blocked:" + launcher.serverId())) {
+            return;
+        }
+        ide.notifications().error(launcher.displayName() + " cannot start",
+                why + "\n\nUntil then there is no completion, no errors and no go-to-declaration"
+                        + " for " + language.displayName() + ".");
+    }
+
+    /**
+     * Why this editor's language has no server, in the fewest words that are true.
+     *
+     * <p>For the status bar, which said "not installed" of everything it had no session for -
+     * of a server downloaded months ago, sitting in the tools directory, unable to start for a
+     * reason the IDE had already been told. Empty when there is nothing to say: no server for
+     * this language, or one that is running.
+     */
+    public Optional<String> whyNoSession(Editor editor) {
+        if (!(editor instanceof CodeEditor code) || sessionFor(editor).isPresent()) {
+            return Optional.empty();
+        }
+        Optional<LanguageServerLauncher> launcher = code.language().languageServer();
+        if (launcher.isEmpty()) {
+            return Optional.empty();
+        }
+        LanguageServerLauncher l = launcher.get();
+        if (!l.isInstalled(ide)) {
+            return Optional.of("not installed");
+        }
+        return Optional.of(blocked.containsKey(l.serverId()) ? "cannot start" : "not started");
+    }
+
+    /** The whole of why, for the tooltip and for the notification the click puts back up. */
+    public Optional<String> blockedReason(Editor editor) {
+        if (!(editor instanceof CodeEditor code)) {
+            return Optional.empty();
+        }
+        return code.language().languageServer()
+                .map(l -> blocked.get(l.serverId()));
+    }
+
+    /**
+     * What clicking the status bar does when there is no session.
+     *
+     * <p>It used to call {@link #restart}, which for an editor with no binding binds it again -
+     * and binding offers the install only once a session, so the second click and every click
+     * after it did nothing whatsoever. A widget that invites a click has to answer one.
+     */
+    public void showWhy(Editor editor) {
+        if (!(editor instanceof CodeEditor code)) {
+            return;
+        }
+        Optional<LanguageServerLauncher> launcher = code.language().languageServer();
+        if (launcher.isEmpty()) {
+            return;
+        }
+        LanguageServerLauncher l = launcher.get();
+        if (!l.isInstalled(ide)) {
+            offered.remove(l.serverId());
+            offerInstall(l, code.language());
+            return;
+        }
+        String why = blocked.get(l.serverId());
+        if (why != null) {
+            offered.remove("blocked:" + l.serverId());
+            reportBlocked(l, code.language(), why);
+            return;
+        }
+        restart(editor);
     }
 
     private String key(LanguageServerLauncher launcher, Workspace workspace) {
@@ -79,6 +193,17 @@ public final class LspManager {
         LanguageServerLauncher l = launcher.get();
         if (!l.isInstalled(ide)) {
             offerInstall(l, language);
+            changed();
+            return;
+        }
+        /* Installed, and still unable to run - which is a different thing and has to be said
+           differently. Starting it anyway means a process that exits in a second, two minutes
+           of waiting for an answer that cannot come, and a language that quietly has no
+           completion, no errors and no navigation. */
+        Optional<String> why = cannotRun(l);
+        if (why.isPresent()) {
+            reportBlocked(l, language, why.get());
+            changed();
             return;
         }
         Workspace workspace = editor.workspace();

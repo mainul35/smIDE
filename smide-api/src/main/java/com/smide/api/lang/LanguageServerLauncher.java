@@ -29,6 +29,25 @@ public interface LanguageServerLauncher {
         return Optional.empty();
     }
 
+    /**
+     * Why this server, though installed, cannot run on this machine - or empty when it can.
+     *
+     * <p>Asked before the process is started, and the sentence it gives back is put in front of
+     * the developer instead. Some servers need more of the machine than being downloaded
+     * provides: the Eclipse JDT server is an OSGi application whose bundles demand a Java
+     * version of their own, and a build that wants a newer one than anything installed here
+     * exits a second after it starts, having written the reason into a log file nobody will ever
+     * look at. The IDE then waited two minutes for an answer, reported a timeout, and said the
+     * server was not installed - three statements, none of them the truth, and Java navigation
+     * simply stopped working with no way to find out why.
+     *
+     * <p>Only for what can be known without running it. A server that starts and then fails is
+     * the session's business, not this.
+     */
+    default Optional<String> cannotRun(Ide ide) {
+        return Optional.empty();
+    }
+
     /** The command line, resolved for this workspace. Called only when installed. */
     List<String> command(Ide ide, Workspace workspace);
 

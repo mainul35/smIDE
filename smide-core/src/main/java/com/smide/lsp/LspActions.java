@@ -187,9 +187,7 @@ public final class LspActions {
         }
         Optional<EditorLspBinding> b = ready(manager, editor);
         if (b.isEmpty()) {
-            ide.statusBar().message(manager.bindingOf(editor).isPresent()
-                    ? editor.language().displayName() + " language server is still starting."
-                    : "Go to declaration needs a language server for " + editor.language().displayName() + ".");
+            ide.statusBar().message(whyNothingHappened(manager, editor));
             return;
         }
         b.get().flush();
@@ -229,6 +227,33 @@ public final class LspActions {
                         choose(ide, session, "Declarations", targets);
                     }
                 }));
+    }
+
+    /**
+     * Why Ctrl+click did nothing, said on the status bar in one line.
+     *
+     * <p>Every one of these used to come out as "Go to declaration needs a language server for
+     * Java" - including the case where Java has a language server, downloaded and sitting in the
+     * tools directory, which had failed to start for a reason the IDE had been told and had
+     * thrown away. A sentence that is true of a machine with nothing installed, said on a
+     * machine where everything is installed, sends somebody to install it again.
+     */
+    private static String whyNothingHappened(LspManager manager, CodeEditor editor) {
+        String language = editor.language().displayName();
+        Optional<LspSession> session = manager.sessionFor(editor);
+        if (session.isPresent()) {
+            return switch (session.get().state()) {
+                case STARTING -> language + " language server is still starting.";
+                case FAILED -> language + " language server failed to start - see the status bar.";
+                default -> language + " language server is not running - see the status bar.";
+            };
+        }
+        return manager.whyNoSession(editor)
+                .map(why -> "cannot start".equals(why)
+                        ? "The " + language + " language server cannot start - click it on the"
+                                + " status bar to see why."
+                        : "Go to declaration needs a language server for " + language + ".")
+                .orElse("Go to declaration needs a language server for " + language + ".");
     }
 
     /**

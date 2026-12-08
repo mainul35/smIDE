@@ -266,7 +266,7 @@ public final class LspSession {
                 if (options != null) {
                     params.setInitializationOptions(options);
                 }
-                InitializeResult result = server.initialize(params).get(120, TimeUnit.SECONDS);
+                InitializeResult result = initialize(params);
                 capabilities = result.getCapabilities();
                 server.initialized(new InitializedParams());
                 /* An empty object rather than nothing when a launcher has no options.
@@ -294,6 +294,65 @@ public final class LspSession {
             }
         });
         return done;
+    }
+
+    /**
+     * The server's answer to initialize - or what it did instead of answering.
+     *
+     * <p>Waiting two minutes on a future is the right thing to do for a server that is slow to
+     * start, and the wrong thing entirely for one that is already dead. A server that cannot
+     * resolve its own bundles exits a second and a half in; the IDE then sat for two minutes and
+     * reported {@code TimeoutException}, which describes the IDE's patience rather than
+     * anything about the server. The process is watched while the answer is waited for, and a
+     * process that has gone is said to have gone, with its exit code and the last thing it
+     * printed - which is where the reason always is.
+     */
+    private InitializeResult initialize(InitializeParams params) throws Exception {
+        CompletableFuture<InitializeResult> answer = server.initialize(params);
+        long until = System.currentTimeMillis() + START_SECONDS * 1000L;
+        while (true) {
+            try {
+                return answer.get(250, TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException stillWaiting) {
+                if (!process.isAlive()) {
+                    throw new IllegalStateException("it stopped with exit code "
+                            + process.exitValue() + " before it finished starting."
+                            + lastWords());
+                }
+                if (System.currentTimeMillis() > until) {
+                    throw new IllegalStateException("it did not finish starting within "
+                            + START_SECONDS + " seconds." + lastWords());
+                }
+            }
+        }
+    }
+
+    /** How long a server may take to answer initialize before it is given up on. */
+    private static final int START_SECONDS = 120;
+
+    /**
+     * The end of what the server printed, which is where a server that died says why.
+     *
+     * <p>Out of the log file rather than out of the buffer: the buffer holds what this class
+     * wrote, and the server's own complaint is on its standard error, which goes straight to
+     * the file. That complaint is the only useful sentence in the whole failure.
+     */
+    private String lastWords() {
+        String said = "";
+        if (logFile != null) {
+            try {
+                said = Files.readString(logFile, StandardCharsets.UTF_8);
+            } catch (IOException | RuntimeException e) {
+                said = "";
+            }
+        }
+        said = said.isBlank() ? logText().strip() : said.strip();
+        if (said.isEmpty()) {
+            return "";
+        }
+        List<String> lines = said.lines().filter(l -> !l.isBlank()).toList();
+        List<String> last = lines.subList(Math.max(0, lines.size() - 6), lines.size());
+        return "\n\nIt said:\n" + String.join("\n", last);
     }
 
     private static ClientCapabilities clientCapabilities() {

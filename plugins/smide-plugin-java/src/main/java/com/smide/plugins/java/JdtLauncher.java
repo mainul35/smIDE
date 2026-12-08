@@ -122,6 +122,34 @@ public final class JdtLauncher implements LanguageServerLauncher {
         }
     }
 
+    /** What the installed build asks for, worked out once: the manifests do not change. */
+    private int requiredJava;
+    private String requiredFor = "";
+
+    /**
+     * Whether this build can run on the newest JDK here, and why not when it cannot.
+     *
+     * <p>Asked before the process is started. A build that wants a newer Java than anything on
+     * the machine does not limp - it exits a second and a half in, with its reasons in a file
+     * inside its own install directory, and everything the developer actually notices happens
+     * downstream of that: no completion, no errors, and Ctrl+click that goes nowhere.
+     */
+    @Override
+    public Optional<String> cannotRun(Ide ide) {
+        String build = installedVersion();
+        if (!build.equals(requiredFor)) {
+            requiredJava = JdtRuntime.requiredJava(home());
+            requiredFor = build;
+        }
+        Optional<JavaTools.Jdk> jdk = serverJdk(JavaTools.jdks(ide));
+        if (jdk.isEmpty()) {
+            return Optional.of("The JDT Language Server needs a JDK 21 or newer to run on, and"
+                    + " none was found. Projects can still build with older JDKs of their own.");
+        }
+        return Optional.ofNullable(JdtRuntime.tooOld(build, requiredJava,
+                jdk.get().version(), jdk.get().home()));
+    }
+
     @Override
     public List<String> command(Ide ide, Workspace workspace) {
         Path launcher = launcherJar().orElseThrow(() -> new IllegalStateException("JDT LS is not installed"));
