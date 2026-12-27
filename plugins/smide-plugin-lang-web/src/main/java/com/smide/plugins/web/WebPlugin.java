@@ -21,6 +21,8 @@ public final class WebPlugin implements Plugin {
         context.registerRunConfigurationType(new NodeRunType(context.ide(), node::locate));
         // A package.json project, with its scripts and the packages of a workspace.
         context.registerProjectImporter(new NpmImporter());
+        // File -> New Project: a Node.js project of one's own, with a script to run.
+        context.registerNewProjectTemplate(new NodeQuickstartTemplate());
         // A package named in package.json but not installed, red where it is written.
         com.smide.api.problems.ManifestChecks.watch(context.ide(), NpmDependencies.SOURCE,
                 NpmDependencies::isPackageJson, NpmDependencies::problemsIn);

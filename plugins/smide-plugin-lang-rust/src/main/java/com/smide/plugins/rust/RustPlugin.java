@@ -33,6 +33,8 @@ public final class RustPlugin implements Plugin {
         context.registerRunConfigurationType(new RustRunType(context.ide(), rust::locate));
         // A Cargo crate, or a workspace of them, loaded as a project of its own.
         context.registerProjectImporter(new CargoImporter());
+        // File -> New Project: a Cargo crate of one's own, with a binary to run.
+        context.registerNewProjectTemplate(new RustQuickstartTemplate());
         // A crate Cargo has not got, red where it is written.
         com.smide.api.problems.ManifestChecks.watch(context.ide(), CargoDependencies.SOURCE,
                 CargoDependencies::isManifest, CargoDependencies::problemsIn);

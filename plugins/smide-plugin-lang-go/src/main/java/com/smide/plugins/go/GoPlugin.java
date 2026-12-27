@@ -43,6 +43,8 @@ public final class GoPlugin implements Plugin {
         context.registerRunConfigurationType(new GoRunType(context.ide(), toolchain::locate));
         // A Go module, or the modules of a go.work, loaded as a project.
         context.registerProjectImporter(new GoImporter());
+        // File -> New Project: a Go module of one's own, with a program and a test.
+        context.registerNewProjectTemplate(new GoQuickstartTemplate());
         context.registerDebugger(new GoDebugger());
         context.registerSettingsPage(new GoSettingsPage(context.ide(), toolchain));
     }
