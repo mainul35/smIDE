@@ -46,9 +46,12 @@ final class PracticePanel extends BorderPane {
     /** Where the choice is remembered between sessions. */
     private static final String LANGUAGE_KEY = "assistant.practiceLanguage";
 
+    /** What the topic box opens on: a starting point, not a decision anybody made. */
+    private static final String DEFAULT_TOPIC = "SQL queries";
+
     /** Starting points, not a menu: the box is editable and anything typed is a topic. */
     private static final List<String> TOPICS = List.of(
-            "SQL queries", "SQL schema design", "Data structures", "Algorithms",
+            DEFAULT_TOPIC, "SQL schema design", "Data structures", "Algorithms",
             "Java Stream API", "Java generics", "Java concurrency", "Spring Boot",
             "Kafka", "REST API design", "Python", "CSS", "JavaScript", "TypeScript",
             "Regular expressions", "Git", "Docker", "System design", "Security");
@@ -100,6 +103,8 @@ final class PracticePanel extends BorderPane {
     private final List<String> asked = new ArrayList<>();
     /** The topic the session is actually on, which the box is not allowed to contradict. */
     private String chosenTopic;
+    /** Whether the developer has said anything about the topic box themselves. */
+    private boolean topicTouched;
     /** True while the box is being rewritten, so its own edits are not read as typing. */
     private boolean filtering;
     private Stage stage = Stage.IDLE;
@@ -129,7 +134,7 @@ final class PracticePanel extends BorderPane {
 
         topic.getItems().setAll(TOPICS);
         topic.setEditable(true);
-        topic.setValue("SQL queries");
+        topic.setValue(DEFAULT_TOPIC);
         topic.setPrefWidth(210);
         topic.setTooltip(com.smide.api.ui.Tooltips.of("Anything you want to practise. Type your own."));
         chosenTopic = topic.getValue();
@@ -138,6 +143,7 @@ final class PracticePanel extends BorderPane {
             // word being typed, and taking that as the subject would leave Escape with
             // nothing better to restore than the half word.
             if (!filtering && now != null && !now.isBlank()) {
+                topicTouched = true;
                 chosenTopic = now.strip();
             }
         });
@@ -163,12 +169,18 @@ final class PracticePanel extends BorderPane {
            nineteen while what you typed had nothing to do with any of them. What is typed
            is still a topic in its own right - "Java" narrows to three and "Kafka consumer
            groups" narrows to nothing and is asked anyway. */
-        topic.getEditor().textProperty().addListener((o, was, now) -> filterTopics(now));
+        topic.getEditor().textProperty().addListener((o, was, now) -> {
+            if (!filtering) {
+                topicTouched = true;
+            }
+            filterTopics(now);
+        });
         difficulty.getItems().setAll("easy", "medium", "hard", "mixed");
         difficulty.setValue("medium");
         language.getItems().setAll(LANGUAGES);
         language.setValue(ide.settings().get(LANGUAGE_KEY, ANY_LANGUAGE));
-        language.setTooltip(com.smide.api.ui.Tooltips.of("What code answers are written in. Topics that are"
+        language.setTooltip(com.smide.api.ui.Tooltips.of("What code answers are written in, and"
+                + " - with the topic box left as it opens - what gets practised. Topics that are"
                 + " about one language - Java generics, CSS - keep their own."));
         // Remembered: somebody learning Go is learning Go next week as well.
         language.valueProperty().addListener((o, was, now) ->
@@ -398,6 +410,9 @@ final class PracticePanel extends BorderPane {
                 code works, and where it goes wrong. Read it, then press **I have read this**
                 and the questions start.
 
+                Or pick a language and leave the topic as it opens, and the session
+                practises that language - with SQL in it or not, as the questions go.
+
                 Stuck is allowed: **Hint** - or `/hint` in the answer box - asks for a
                 nudge rather than the answer, and asking again gives a bigger one. The
                 **Ask** box under your answer is for the subject rather than the exercise:
@@ -426,7 +441,34 @@ final class PracticePanel extends BorderPane {
         correct = 0;
         taught = "";
         score.setText("");
+        practiseChosenLanguage();
         askTutorial();
+    }
+
+    /**
+     * A chosen language, with the topic left as it opens, is the subject.
+     *
+     * <p>The topic box opens on {@link #DEFAULT_TOPIC} as a suggestion, not as a decision:
+     * a developer who has only ever touched the language box has never chosen SQL. Picking
+     * Rust is a statement about what they want to practise, so the session becomes Rust -
+     * with SQL in it or not, as the questions go - rather than SQL with Rust standing in
+     * for it. The box is rewritten to match, so it never contradicts the session. Once
+     * they have said anything about the topic themselves, the topic is their decision and
+     * rules as it always did.
+     */
+    private void practiseChosenLanguage() {
+        String language = chosenLanguage();
+        if (!languageIsTheSubject(topicText(), language, topicTouched)) {
+            return;
+        }
+        applyTopic(language);
+        topicTouched = true;
+    }
+
+    /** Whether a chosen language stands in for an untouched starting-point topic. */
+    static boolean languageIsTheSubject(String topic, String language, boolean topicTouched) {
+        return !topicTouched && !language.isEmpty()
+                && DEFAULT_TOPIC.equalsIgnoreCase(topic);
     }
 
     /** The teaching half: one tutorial on the topic, then a gate the developer presses. */
