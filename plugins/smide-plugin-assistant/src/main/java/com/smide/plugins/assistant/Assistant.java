@@ -85,6 +85,29 @@ public final class Assistant {
      */
     public Turn ask(List<ChatProvider.Message> messages, String model, Consumer<String> onToken,
                     Consumer<String> onDone, Consumer<String> onError) {
+        return askFragments(messages, model, fragment -> {
+            if (ChatProvider.Fragment.ANSWER.equals(fragment.kind())) {
+                onToken.accept(fragment.text());
+            }
+        }, onDone, onError);
+    }
+
+    /**
+     * The same, with the whole stream reported as it arrives - answer, thinking, keep-alive.
+     *
+     * <p>For a caller watching over the request's health rather than just reading it. A thinking
+     * model says nothing through {@code content} while it reasons, and an endpoint says nothing
+     * through {@code data} while it waits on its upstream, yet both are alive in both cases. A
+     * watchdog keyed on answer tokens alone reads that silence as death and cancels a turn that
+     * was working perfectly well - which is how a question came to be thought about for three
+     * minutes and then given up on, three times over.
+     *
+     * <p>Not an overload of {@link #ask}: the callbacks differ only in the type they consume,
+     * and Java erases both to the same signature.
+     */
+    public Turn askFragments(List<ChatProvider.Message> messages, String model,
+                             Consumer<ChatProvider.Fragment> onFragments,
+                             Consumer<String> onDone, Consumer<String> onError) {
         Turn turn = new Turn();
         if (!config.ready()) {
             ide.window().runLater(() -> onError.accept(config.whyNotReady()));
@@ -94,13 +117,13 @@ public final class Assistant {
         ide.window().runInBackground(() -> {
             turn.worker = Thread.currentThread();
             try {
-                String whole = provider.stream(endpoint, messages, fragment -> {
+                String whole = provider.streamFragments(endpoint, messages, fragment -> {
                     if (turn.cancelled) {
                         throw new Abandoned();
                     }
                     ide.window().runLater(() -> {
                         if (!turn.cancelled) {
-                            onToken.accept(fragment);
+                            onFragments.accept(fragment);
                         }
                     });
                 });

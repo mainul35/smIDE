@@ -209,6 +209,10 @@ public final class AskAgent {
      * complete silence is generous for a large model that is still being loaded, and short
      * enough that nobody sits through an afternoon of it. Zero waits for ever, for whoever wants
      * that.
+     *
+     * <p>Silence means not one fragment of any kind: thinking, the endpoint's keep-alive and the
+     * answer all count as speech, and it is only the total absence of all three that is death.
+     * See {@link #take}.
      */
     private long quietMillis() {
         int seconds = assistant.ide().settings().getInt("assistant.ask.quietSeconds", QUIET_SECONDS);
@@ -467,15 +471,16 @@ public final class AskAgent {
         StringBuilder streamed = new StringBuilder();
         java.util.concurrent.atomic.AtomicLong heard =
                 new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
-        Assistant.Turn asking = assistant.ask(messages, routedModel,
-                token -> {
-                    heard.set(System.currentTimeMillis());
-                    streamed.append(token);
-                    // A tool call is not for reading: it is shown as the step it turns into.
-                    if (callIn(streamed.toString()) == null) {
-                        listener.streaming(Replies.cleaned(streamed.toString()));
-                    }
-                },
+        java.util.concurrent.atomic.AtomicBoolean thought = new java.util.concurrent.atomic.AtomicBoolean();
+        Assistant.Turn asking = assistant.askFragments(messages, routedModel,
+                fragment -> take(fragment, heard, streamed, thought,
+                        soFar -> {
+                            // A tool call is not for reading: it is shown as the step it turns into.
+                            if (callIn(soFar) == null) {
+                                listener.streaming(Replies.cleaned(soFar));
+                            }
+                        },
+                        () -> listener.doing("Thinking")),
                 whole -> done.complete(Replies.cleaned(whole)),
                 error -> done.completeExceptionally(new IllegalStateException(error)));
         turn = asking;
@@ -536,6 +541,45 @@ public final class AskAgent {
         return quiet > 0 && now - heard > quiet;
     }
 
+    /**
+     * One fragment of the stream, for the watchdog and the screen.
+     *
+     * <p>Everything counts as hearing something: a thought, the endpoint's keep-alive, a word of
+     * the answer. The watchdog keyed on answer tokens alone, and a thinking model says nothing
+     * through them while it reasons - so a question that took longer to think about than the
+     * watchdog's patience was cancelled mid-thought, tried again, and cancelled again, which is
+     * what "it thinks, then gives up" was. The first thought of a round is also said out loud,
+     * so the panel shows work rather than a spinner that has stopped meaning anything.
+     *
+     * <p>Thinking never goes into {@code streamed}: it is the road to the answer, not the answer,
+     * and a tool call read out of it would be a tool call the model never made.
+     *
+     * @param heard     when the last thing was heard; reset on every fragment
+     * @param streamed  the answer said so far this round
+     * @param thought   whether this round has begun thinking already
+     * @param onStreamed what to show for the answer so far, after the append
+     * @param onThinking what to show the first time this round thinks
+     */
+    static void take(ChatProvider.Fragment fragment,
+                     java.util.concurrent.atomic.AtomicLong heard,
+                     StringBuilder streamed,
+                     java.util.concurrent.atomic.AtomicBoolean thought,
+                     java.util.function.Consumer<String> onStreamed,
+                     Runnable onThinking) {
+        heard.set(System.currentTimeMillis());
+        if (ChatProvider.Fragment.THINKING.equals(fragment.kind())) {
+            if (thought.compareAndSet(false, true)) {
+                onThinking.run();
+            }
+            return;
+        }
+        if (!ChatProvider.Fragment.ANSWER.equals(fragment.kind())) {
+            return; // A keep-alive: proof of life, and nothing to show.
+        }
+        streamed.append(fragment.text());
+        onStreamed.accept(streamed.toString());
+    }
+
     /** The JSON of the tool call in a reply, or null when the model is answering rather than asking. */
     static String callIn(String reply) {
         if (reply == null) {
@@ -550,7 +594,11 @@ public final class AskAgent {
                 last = body;
             }
         }
-        return last != null ? last : unfenced(text);
+        if (last != null) {
+            return last;
+        }
+        String written = unfenced(text);
+        return written != null ? written : xmlCall(text);
     }
 
     /**
@@ -584,6 +632,90 @@ public final class AskAgent {
             }
         }
         return found;
+    }
+
+    /**
+     * A call the model wrote in the XML dialect of its own training, or null when it wrote
+     * none.
+     *
+     * <p>The fence is a contract this IDE proposes and a small model - the local ones
+     * especially - signs only sometimes. What those models always write is the shape their
+     * training used: a function tag, parameters as attributes of it or as tags around the
+     * value, often wrapped in call tokens nobody here has seen before. The wrapper is
+     * therefore not looked for: the function tag is, and whatever follows it up to the next
+     * one or the end of the reply. A value's closing quote is tolerated missing, because
+     * these models drop it.
+     */
+    static String xmlCall(String reply) {
+        if (reply == null) {
+            return null;
+        }
+        Matcher functions = FUNCTION.matcher(reply);
+        String found = null;
+        while (functions.find()) {
+            String one = callFrom(functions.group(1), reply.substring(functions.end()));
+            if (one != null) {
+                found = one;
+            }
+        }
+        return found;
+    }
+
+    /** A function tag and the name it carries, in any of the spellings seen. */
+    private static final Pattern FUNCTION = Pattern.compile(
+            "<function\\s*(?:=|>)\\s*([A-Za-z_][A-Za-z0-9_.-]*)", Pattern.CASE_INSENSITIVE);
+
+    /** Names models write for tools this IDE spells differently. */
+    private static final java.util.Map<String, String> ALIASES = java.util.Map.of(
+            "read_files", "read_file");
+
+    /** The call as JSON, from a function name and whatever followed the tag it was in. */
+    private static String callFrom(String name, String rest) {
+        JsonObject call = new JsonObject();
+        call.addProperty("tool", ALIASES.getOrDefault(name.toLowerCase(java.util.Locale.ROOT), name));
+        int at = 0;
+        while ((at = rest.indexOf("<parameter", at)) >= 0) {
+            int tag = rest.indexOf('>', at);
+            if (tag < 0) {
+                break;
+            }
+            String head = rest.substring(at + "<parameter".length(), tag).strip();
+            if (head.startsWith("=")) {
+                head = head.substring(1).strip();
+            }
+            int eq = head.indexOf('=');
+            String param = eq < 0 ? head : head.substring(0, eq).strip();
+            String value = eq < 0 ? valueUpTo(rest, tag + 1) : unquote(head.substring(eq + 1));
+            if (!param.isBlank()) {
+                call.addProperty(param, value);
+            }
+            at = tag + 1;
+        }
+        return call.toString();
+    }
+
+    /** The value of a parameter written as a tag, up to whatever ends it. */
+    private static String valueUpTo(String text, int from) {
+        int end = text.length();
+        for (String stop : new String[] {"</parameter", "</function", "<parameter"}) {
+            int at = text.indexOf(stop, from);
+            if (at >= 0 && at < end) {
+                end = at;
+            }
+        }
+        return text.substring(from, end).strip();
+    }
+
+    /** A value as written in a tag attribute, with the quotes these models drop or leave. */
+    private static String unquote(String value) {
+        String text = value.strip();
+        if (text.startsWith("\"")) {
+            text = text.substring(1);
+        }
+        if (text.endsWith("\"")) {
+            text = text.substring(0, text.length() - 1);
+        }
+        return text.strip();
     }
 
     /** The whole JSON object starting at this brace, or null if it never finishes. */

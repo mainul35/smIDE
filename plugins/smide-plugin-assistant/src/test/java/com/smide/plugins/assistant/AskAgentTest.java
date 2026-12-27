@@ -65,6 +65,39 @@ class AskAgentTest {
         assertTrue(call.contains("class A { int x; }"), call);
     }
 
+    /**
+     * The dialect small models actually write is a call.
+     *
+     * <p>What the transcript showed when the fence contract was ignored: a function tag,
+     * the parameter as an attribute with its closing quote dropped, and a plural name for a
+     * tool this IDE spells singular. Read as prose it ended the turn; read as a call it is
+     * one step of many.
+     */
+    @Test
+    void theDialectSmallModelsActuallyWriteIsAReadWriteFileCall() {
+        String call = AskAgent.callIn("  <function=read_files> <parameter=path=\"Cargo.toml>  ");
+
+        assertNotNull(call, "the call leaked into the answer as prose");
+        assertTrue(call.contains("read_file"), call);
+        assertTrue(call.contains("Cargo.toml"), call);
+    }
+
+    @Test
+    void theParameterAsATagAroundTheValueIsTakenToo() {
+        String call = AskAgent.callIn(
+                "<function=read_file</function><parameter=path>src/main.rs</parameter>");
+
+        assertNotNull(call);
+        assertTrue(call.contains("read_file"), call);
+        assertTrue(call.contains("src/main.rs"), call);
+    }
+
+    @Test
+    void proseWithNoFunctionTagIsNotACall() {
+        assertNull(AskAgent.callIn("I will look at Cargo.toml now."));
+        assertNull(AskAgent.callIn("The <parameter> of a function is not a call."));
+    }
+
     @Test
     void writingAboutAToolIsNotCallingOne() {
         assertNull(AskAgent.callIn("The IDE takes {\"tool\": \"not_a_real_tool\"} and ignores it."));
@@ -171,5 +204,72 @@ class AskAgentTest {
     void andNobodyIsMadeToWaitWhoAskedNotToBe() {
         // Zero in settings: wait for ever, which is what it did before and is somebody's to choose.
         assertFalse(AskAgent.tooQuiet(0L, Long.MAX_VALUE, 0L));
+    }
+
+    /** The pieces one fragment passes through, shared by the tests below. */
+    private static final class Round {
+        final java.util.concurrent.atomic.AtomicLong heard =
+                new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+        final StringBuilder streamed = new StringBuilder();
+        final java.util.concurrent.atomic.AtomicBoolean thought =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.List<String> shown = new java.util.ArrayList<>();
+        final java.util.List<String> thoughts = new java.util.ArrayList<>();
+
+        void take(com.mdviewer.ai.ChatProvider.Fragment fragment) {
+            AskAgent.take(fragment, heard, streamed, thought,
+                    soFar -> shown.add(soFar), () -> thoughts.add("Thinking"));
+        }
+    }
+
+    /**
+     * A model that is thinking is a model that is working.
+     *
+     * <p>The watchdog used to hear only the answer, so a thinking model - silent through content
+     * while it reasons - was cancelled mid-thought for being quiet, and the turn was retried and
+     * cancelled again. Thinking and keep-alive are proof of life, and the first thought is said
+     * out loud once, not per token.
+     */
+    @Test
+    void thinkingIsSpeechAndIsSaidOnce() {
+        Round round = new Round();
+
+        round.take(new com.mdviewer.ai.ChatProvider.Fragment(
+                com.mdviewer.ai.ChatProvider.Fragment.THINKING, "The"));
+        round.take(new com.mdviewer.ai.ChatProvider.Fragment(
+                com.mdviewer.ai.ChatProvider.Fragment.THINKING, " user"));
+
+        assertTrue(round.heard.get() > 1_000_000L, "thinking reset the watchdog");
+        assertEquals(1, round.thoughts.size(), "said once per round, not once per token");
+        assertEquals("", round.streamed.toString(), "thinking is the road, not the answer");
+        assertTrue(round.shown.isEmpty());
+    }
+
+    @Test
+    void aKeepAliveKeepsTheWatchdogQuietAndSaysNothing() {
+        Round round = new Round();
+
+        round.take(new com.mdviewer.ai.ChatProvider.Fragment(
+                com.mdviewer.ai.ChatProvider.Fragment.ALIVE, "keep-alive"));
+
+        assertTrue(round.heard.get() > 1_000_000L);
+        assertTrue(round.thoughts.isEmpty());
+        assertTrue(round.shown.isEmpty());
+        assertEquals("", round.streamed.toString());
+    }
+
+    @Test
+    void anAnswerIsAppendedAndShownAndIsStillSpeech() {
+        Round round = new Round();
+
+        round.take(new com.mdviewer.ai.ChatProvider.Fragment(
+                com.mdviewer.ai.ChatProvider.Fragment.ANSWER, "Hello"));
+        round.take(new com.mdviewer.ai.ChatProvider.Fragment(
+                com.mdviewer.ai.ChatProvider.Fragment.ANSWER, " there"));
+
+        assertTrue(round.heard.get() > 1_000_000L);
+        assertEquals("Hello there", round.streamed.toString());
+        assertEquals(java.util.List.of("Hello", "Hello there"), round.shown);
+        assertTrue(round.thoughts.isEmpty());
     }
 }
