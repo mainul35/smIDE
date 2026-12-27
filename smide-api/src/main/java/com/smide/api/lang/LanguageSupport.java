@@ -96,6 +96,18 @@ public interface LanguageSupport {
         return dot >= 0 && extensions().contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * Whether a file with neither a recognised name nor a recognised extension belongs to
+     * this language, judged by its content.
+     *
+     * <p>Only asked when {@link #matches(Path)} found no name match, and only for files
+     * whose first bytes have been handed over. Languages with no such signature keep the
+     * default of {@code false}: they are claimed by name alone.
+     */
+    default boolean matchesContent(byte[] head) {
+        return false;
+    }
+
     record BlockComment(String start, String end) {
     }
 }

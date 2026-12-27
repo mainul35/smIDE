@@ -81,6 +81,14 @@ final class ConfigLanguages {
     }
 
     static final class Xml implements LanguageSupport {
+
+        /** The XML file type: one place, so the name-based and content-based paths agree. */
+        static final com.smide.api.lang.FileType TYPE = new com.smide.api.lang.FileType(
+                "xml", "XML",
+                java.util.Set.of("xml", "xsd", "xsl", "xslt", "fxml", "svg", "csproj", "props", "targets",
+                        "iml", "project", "classpath"),
+                java.util.Set.of("pom.xml"), "fth-code", false);
+
         private static final Highlighter HIGHLIGHTER = new RegexHighlighter()
                 .rule("(?s)<!--.*?(-->|\\z)", TokenType.COMMENT)
                 .rule("(?s)<!\\[CDATA\\[.*?(\\]\\]>|\\z)", TokenType.STRING)
@@ -116,12 +124,29 @@ final class ConfigLanguages {
 
         @Override
         public Set<String> extensions() {
-            return Set.of("xml", "xsd", "xsl", "xslt", "fxml", "svg", "pom", "csproj", "props", "targets", "plist");
+            return Set.of("xml", "xsd", "xsl", "xslt", "fxml", "svg", "pom", "csproj", "props", "targets", "plist",
+                    "iml", "project", "classpath");
         }
 
         @Override
         public Set<String> fileNames() {
             return Set.of("pom.xml", "web.xml", "persistence.xml", "logback.xml", "settings.xml");
+        }
+
+        /**
+         * XML under any name: when no extension or file name matched, a file that opens
+         * with an XML declaration or a comment is XML. The IDE files of other tools -
+         * Maven's archetype descriptors, Gradle's Android metadata, and the like - are
+         * all XML whatever the extension says.
+         */
+        @Override
+        public boolean matchesContent(byte[] head) {
+            String start = new String(head, java.nio.charset.StandardCharsets.UTF_8);
+            if (!start.isEmpty() && start.charAt(0) == '\uFEFF') {
+                start = start.substring(1);
+            }
+            start = start.stripLeading();
+            return start.startsWith("<?xml") || start.startsWith("<!--");
         }
 
         @Override

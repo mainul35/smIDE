@@ -58,7 +58,30 @@ public final class LanguageRegistry implements Languages {
                 return Optional.of(l);
             }
         }
+        // The name matched nothing. Some languages claim files by their content alone:
+        // an .iml or a .project is XML whatever it is called, and a file that is XML is
+        // better read as XML than as plain text.
+        byte[] head = head(file);
+        if (head == null) {
+            return Optional.empty();
+        }
+        for (LanguageSupport l : registry.languages()) {
+            if (l.matchesContent(head)) {
+                return Optional.of(l);
+            }
+        }
         return Optional.empty();
+    }
+
+    /** The first bytes of a file, or null when it cannot be read - including a directory. */
+    private static byte[] head(Path file) {
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buf = new byte[512];
+            int n = in.read(buf);
+            return n <= 0 ? null : java.util.Arrays.copyOf(buf, n);
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     /** The language for a file, or plain text. */

@@ -26,9 +26,7 @@ public final class ConfigPlugin implements Plugin {
         LanguageServerLauncher xmlServer = new LemminxServer();
 
         context.registerFileType(new FileType("yaml", "YAML", Set.of("yml", "yaml"), Set.of(), "fth-settings", false));
-        context.registerFileType(new FileType("xml", "XML",
-                Set.of("xml", "xsd", "xsl", "xslt", "fxml", "svg", "csproj", "props", "targets"),
-                Set.of("pom.xml"), "fth-code", false));
+        context.registerFileType(ConfigLanguages.Xml.TYPE);
         context.registerFileType(new FileType("toml", "TOML", Set.of("toml"),
                 Set.of("Cargo.toml", "pyproject.toml"), "fth-settings", false));
         context.registerFileType(new FileType("properties", "Properties",
